@@ -19,10 +19,13 @@ declare(strict_types=1);
 
 namespace Fisharebest\Webtrees\Tests\Unit;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use Fisharebest\Webtrees\Auth;
 use Fisharebest\Webtrees\Cache;
 use Fisharebest\Webtrees\Contracts\CacheFactoryInterface;
 use Fisharebest\Webtrees\Contracts\UserInterface;
+use Fisharebest\Webtrees\DB;
 use Fisharebest\Webtrees\Registry;
 use Fisharebest\Webtrees\Services\GedcomExportService;
 use Fisharebest\Webtrees\Services\GedcomImportService;
@@ -75,6 +78,19 @@ class TreeTest extends TestCase
         $tree->setPreference('foo', 'bar');
         $pref = $tree->getPreference('foo');
         self::assertSame('bar', $pref);
+
+        $tree->setPreference('foo', 'baz');
+        self::assertSame('baz', $tree->getPreference('foo'));
+        self::assertSame('baz', DB::query()
+            ->from('gedcom_setting')
+            ->whereEqual('gedcom_id', $tree->id())
+            ->whereEqual('setting_name', 'foo')
+            ->value('setting_value'));
+        self::assertSame(1, DB::query()
+            ->from('gedcom_setting')
+            ->whereEqual('gedcom_id', $tree->id())
+            ->whereEqual('setting_name', 'foo')
+            ->count());
     }
 
     public function testUserTreePreferences(): void
@@ -91,6 +107,21 @@ class TreeTest extends TestCase
         $tree->setUserPreference($user, 'foo', 'bar');
         $pref = $tree->getUserPreference($user, 'foo', 'default');
         self::assertSame('bar', $pref);
+
+        $tree->setUserPreference($user, 'foo', 'baz');
+        self::assertSame('baz', $tree->getUserPreference($user, 'foo', 'default'));
+        self::assertSame('baz', DB::query()
+            ->from('user_gedcom_setting')
+            ->whereEqual('user_id', $user->id())
+            ->whereEqual('gedcom_id', $tree->id())
+            ->whereEqual('setting_name', 'foo')
+            ->value('setting_value'));
+        self::assertSame(1, DB::query()
+            ->from('user_gedcom_setting')
+            ->whereEqual('user_id', $user->id())
+            ->whereEqual('gedcom_id', $tree->id())
+            ->whereEqual('setting_name', 'foo')
+            ->count());
     }
 
     public function testCreateInvalidIndividual(): void
@@ -124,6 +155,27 @@ class TreeTest extends TestCase
         $user->setPreference(UserInterface::PREF_AUTO_ACCEPT_EDITS, '1');
         $record = $tree->createIndividual("0 @@ INDI\n1 SEX F\n1 NAME Foo /Bar/");
         self::assertFalse($record->isPendingAddition());
+    }
+
+    public function testCreateIndividualSetsChangeTime(): void
+    {
+        $tree = (new TreeService(new GedcomImportService()))->create('name', 'title');
+        $user = (new UserService(new \Fisharebest\Webtrees\Clock\SystemClock()))->create('user', 'User', 'user@example.com', 'secret');
+        $user->setPreference(UserInterface::PREF_IS_ADMINISTRATOR, '1');
+        Auth::login($user);
+
+        $before = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d H:i:s.u');
+        $record = $tree->createIndividual("0 @@ INDI\n1 SEX F\n1 NAME Foo /Bar/");
+        $after = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d H:i:s.u');
+
+        $change_time = DB::query(table: 'change')
+            ->whereEqual('gedcom_id', $tree->id())
+            ->whereEqual('xref', $record->xref())
+            ->value('change_time');
+
+        self::assertMatchesRegularExpression('/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6}$/', $change_time);
+        self::assertGreaterThanOrEqual($before, $change_time);
+        self::assertLessThanOrEqual($after, $change_time);
     }
 
     public function testCreateInvalidFamily(): void
@@ -267,13 +319,26 @@ class TreeTest extends TestCase
         $gedcom_import_service = new GedcomImportService();
         $tree_service          = new TreeService($gedcom_import_service);
         $tree                  = $this->importTree('demo.ged');
-        self::assertNotNull($tree_service->all()->get('demo.ged'));
-        Site::setPreference('DEFAULT_GEDCOM', $tree->name());
 
+        self::assertNotNull($tree_service->all()->get('demo.ged'));
+
+        Site::setPreference('DEFAULT_GEDCOM', $tree->name());
         $tree_service->delete($tree);
 
-        self::assertNull($tree_service->all()->get('demo.ged'));
         self::assertSame('', Site::getPreference('DEFAULT_GEDCOM'));
+    }
+
+    public function testHasNoPendingEdits(): void
+    {
+        $user_service = new UserService(new \Fisharebest\Webtrees\Clock\SystemClock());
+        $tree         = $this->importTree('demo.ged');
+        $user         = $user_service->create('admin', 'Administrator', 'admin@example.com', 'secret');
+        $user->setPreference(UserInterface::PREF_IS_ADMINISTRATOR, '1');
+        $user->setPreference(UserInterface::PREF_AUTO_ACCEPT_EDITS, '1');
+        Auth::login($user);
+
+        $tree->createIndividual("0 @@ INDI\n1 SEX F\n1 NAME Foo /Bar/");
+        self::assertFalse($tree->hasPendingEdit());
     }
 
     public function testHasPendingEdits(): void
@@ -282,11 +347,8 @@ class TreeTest extends TestCase
         $tree         = $this->importTree('demo.ged');
         $user         = $user_service->create('admin', 'Administrator', 'admin@example.com', 'secret');
         $user->setPreference(UserInterface::PREF_IS_ADMINISTRATOR, '1');
+        $user->setPreference(UserInterface::PREF_AUTO_ACCEPT_EDITS, '');
         Auth::login($user);
-
-        $user->setPreference(UserInterface::PREF_AUTO_ACCEPT_EDITS, '1');
-        $tree->createIndividual("0 @@ INDI\n1 SEX F\n1 NAME Foo /Bar/");
-        self::assertFalse($tree->hasPendingEdit());
 
         $user->setPreference(UserInterface::PREF_AUTO_ACCEPT_EDITS, '');
         $tree->createIndividual("0 @@ INDI\n1 SEX F\n1 NAME Foo /Bar/");

@@ -19,15 +19,100 @@ declare(strict_types=1);
 
 namespace Fisharebest\Webtrees\Tests\Unit;
 
+use Closure;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Fisharebest\Webtrees\Auth;
+use Fisharebest\Webtrees\Family;
+use Fisharebest\Webtrees\GedcomRecord;
+use Fisharebest\Webtrees\Header;
+use Fisharebest\Webtrees\Http\Exceptions\HttpForbiddenException;
+use Fisharebest\Webtrees\Http\Exceptions\HttpNotFoundException;
+use Fisharebest\Webtrees\Individual;
+use Fisharebest\Webtrees\Location;
+use Fisharebest\Webtrees\Media;
+use Fisharebest\Webtrees\Note;
+use Fisharebest\Webtrees\Repository;
+use Fisharebest\Webtrees\Session;
+use Fisharebest\Webtrees\SharedNote;
+use Fisharebest\Webtrees\Source;
+use Fisharebest\Webtrees\Submission;
+use Fisharebest\Webtrees\Submitter;
 use Fisharebest\Webtrees\Tests\TestCase;
 
 #[CoversClass(Auth::class)]
 class AuthTest extends TestCase
 {
+    /**
+     * @return iterable<string,array{Closure,class-string<GedcomRecord>,string}>
+     */
+    public static function recordAccessChecks(): iterable
+    {
+        yield 'family' => [Auth::checkFamilyAccess(...), Family::class, 'family'];
+        yield 'header' => [Auth::checkHeaderAccess(...), Header::class, 'record'];
+        yield 'individual' => [Auth::checkIndividualAccess(...), Individual::class, 'individual'];
+        yield 'location' => [Auth::checkLocationAccess(...), Location::class, 'record'];
+        yield 'media' => [Auth::checkMediaAccess(...), Media::class, 'media object'];
+        yield 'note' => [Auth::checkNoteAccess(...), Note::class, 'note'];
+        yield 'shared note' => [Auth::checkSharedNoteAccess(...), SharedNote::class, 'note'];
+        yield 'record' => [Auth::checkRecordAccess(...), GedcomRecord::class, 'record'];
+        yield 'repository' => [Auth::checkRepositoryAccess(...), Repository::class, 'repository'];
+        yield 'source' => [Auth::checkSourceAccess(...), Source::class, 'source'];
+        yield 'submitter' => [Auth::checkSubmitterAccess(...), Submitter::class, 'record'];
+        yield 'submission' => [Auth::checkSubmissionAccess(...), Submission::class, 'record'];
+    }
+
     public function testClass(): void
     {
         self::assertTrue(class_exists(Auth::class));
+    }
+
+    #[DataProvider('recordAccessChecks')]
+    public function testMissingRecordMessage(Closure $check, string $record_class, string $noun): void
+    {
+        try {
+            $check(null);
+            self::fail('Expected a not-found exception.');
+        } catch (HttpNotFoundException $exception) {
+            self::assertSame('This ' . $noun . ' does not exist.', $exception->getMessage());
+        }
+    }
+
+    /**
+     * @param class-string<GedcomRecord> $record_class
+     */
+    #[DataProvider('recordAccessChecks')]
+    public function testPrivateRecordMessage(Closure $check, string $record_class, string $noun): void
+    {
+        $record = self::createStub($record_class);
+        $record->method('canShow')->willReturn(false);
+
+        try {
+            $check($record);
+            self::fail('Expected a forbidden exception.');
+        } catch (HttpForbiddenException $exception) {
+            self::assertSame(
+                'This ' . $noun . ' is private. You may need to sign in to see it.',
+                $exception->getMessage()
+            );
+        }
+    }
+
+    /**
+     * @param class-string<GedcomRecord> $record_class
+     */
+    #[DataProvider('recordAccessChecks')]
+    public function testPrivateRecordMessageForSignedInUser(Closure $check, string $record_class, string $noun): void
+    {
+        Session::put('wt_user', 1);
+        $record = self::createStub($record_class);
+        $record->method('canShow')->willReturn(false);
+
+        try {
+            $check($record);
+            self::fail('Expected a forbidden exception.');
+        } catch (HttpForbiddenException $exception) {
+            self::assertSame('This ' . $noun . ' is private.', $exception->getMessage());
+        }
     }
 }

@@ -6,7 +6,7 @@ namespace Fisharebest\Webtrees\Services;
 
 use Fisharebest\Webtrees\Fact;
 use Fisharebest\Webtrees\Individual;
-use Illuminate\Support\Collection;
+use Fisharebest\Collection\Collection;
 
 use function preg_match;
 
@@ -20,7 +20,7 @@ final class IndividualNotesService
     /**
      * Get all facts (from the individual and their spouse families) that contain NOTE sub-records.
      *
-     * @return Collection<int,Fact>
+     * @return Collection<Fact>
      */
     public function getFactsWithNotes(Individual $individual): Collection
     {

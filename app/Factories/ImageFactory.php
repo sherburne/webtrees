@@ -392,9 +392,9 @@ readonly class ImageFactory implements ImageFactoryInterface
             // Some images contain malformed EXIF data, which makes exif_read_data() emit a warning.
             // The ErrorHandler middleware converts warnings into exceptions, so ignore them here.
             $metadata = false;
+        } finally {
+            fclose($stream);
         }
-
-        fclose($stream);
 
         if (!is_array($metadata)) {
             return $image;

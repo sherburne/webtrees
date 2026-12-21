@@ -26,8 +26,7 @@ use Fisharebest\Webtrees\I18N;
 use Fisharebest\Webtrees\Registry;
 use Fisharebest\Webtrees\Tree;
 use Fisharebest\Webtrees\Validator;
-use Illuminate\Database\Query\Expression;
-use Illuminate\Support\Collection;
+use Fisharebest\Collection\Collection;
 use InvalidArgumentException;
 use League\Flysystem\FilesystemException;
 use League\Flysystem\FilesystemOperator;
@@ -36,13 +35,14 @@ use League\Flysystem\StorageAttributes;
 use Psr\Http\Message\ServerRequestInterface;
 use RuntimeException;
 
+use function addcslashes;
 use function array_combine;
 use function array_diff;
+use function array_filter;
 use function array_intersect;
 use function dirname;
 use function explode;
 use function in_array;
-use function intdiv;
 use function min;
 use function pathinfo;
 use function sha1;
@@ -102,32 +102,36 @@ class MediaFileService
 
     /**
      * What is the largest file a user may upload?
+     *
+     * @return int Size in bytes, or 0 if PHP sets no limit
      */
-    public function maxUploadFilesize(): string
+    public function maxUploadFilesize(): int
     {
-        $bytes = min($this->php_service->postMaxSize(), $this->php_service->uploadMaxFilesize());
-        $kb    = intdiv($bytes + 1023, 1024);
+        // PHP treats a limit of zero (or -1) as "no limit".
+        $limits = array_filter(
+            [$this->php_service->postMaxSize(), $this->php_service->uploadMaxFilesize()],
+            static fn (int $limit): bool => $limit > 0
+        );
 
-        return I18N::translate('%s KB', I18N::number($kb));
+        return $limits === [] ? 0 : min($limits);
     }
 
     /**
      * A list of media files not already linked to a media object.
      *
-     *
      * @return array<string>
      */
     public function unusedFiles(Tree $tree): array
     {
-        $used_files = DB::table('media_file')
-            ->where('m_file', '=', $tree->id())
-            ->where('multimedia_file_refn', 'NOT LIKE', 'http://%')
-            ->where('multimedia_file_refn', 'NOT LIKE', 'https://%')
-            ->pluck('multimedia_file_refn')
-            ->all();
+        $used_files = DB::query()
+            ->from('media_file')
+            ->whereEqual('m_file', $tree->id())
+            ->whereNotLike('multimedia_file_refn', 'http://%')
+            ->whereNotLike('multimedia_file_refn', 'https://%')
+            ->pluck('multimedia_file_refn');
 
         $media_filesystem = $tree->mediaFilesystem();
-        $disk_files       = $this->allFilesOnDisk($media_filesystem, '', FilesystemReader::LIST_DEEP)->all();
+        $disk_files       = $this->allFilesOnDisk($media_filesystem, '', FilesystemReader::LIST_DEEP)->array();
         $unused_files     = array_diff($disk_files, $used_files);
 
         sort($unused_files);
@@ -138,7 +142,6 @@ class MediaFileService
     /**
      * Store an uploaded file (or URL), either to be added to a media object
      * or to create a media object.
-     *
      *
      * @return string The value to be stored in the 'FILE' field of the media object.
      * @throws FilesystemException
@@ -274,7 +277,7 @@ class MediaFileService
      * @param string             $folder     Root folder
      * @param bool               $subfolders Include subfolders
      *
-     * @return Collection<int,string>
+     * @return Collection<string>
      */
     public function allFilesOnDisk(FilesystemOperator $filesystem, string $folder, bool $subfolders): Collection
     {
@@ -298,32 +301,33 @@ class MediaFileService
      * @param string $media_folder Root folder
      * @param bool   $subfolders   Include subfolders
      *
-     * @return Collection<int,string>
+     * @return Collection<string>
      */
     public function allFilesInDatabase(string $media_folder, bool $subfolders): Collection
     {
-        $path = DB::concat(['media_folder', 'multimedia_file_refn']);
+        $escaped_folder  = addcslashes($media_folder, '\\%_');
+        $path_expression = DB::concat(DB::column('media_folder'), DB::column('multimedia_file_refn'));
 
-        $query = DB::table('media_file')
-            ->join('gedcom', 'gedcom_id', '=', 'm_file')
-            ->where('multimedia_file_refn', 'NOT LIKE', 'http://%')
-            ->where('multimedia_file_refn', 'NOT LIKE', 'https://%')
-            ->where(new Expression($path), 'LIKE', $media_folder . '%');
+        $query = DB::query()
+            ->from('media_file')
+            ->join('gedcom', ['gedcom_id' => 'm_file'])
+            ->whereNotLike('multimedia_file_refn', 'http://%')
+            ->whereNotLike('multimedia_file_refn', 'https://%')
+            ->whereLike($path_expression, $escaped_folder . '%');
 
         if (!$subfolders) {
-            $query->where(new Expression($path), 'NOT LIKE', $media_folder . '%/%');
+            $query = $query->whereNotLike($path_expression, $escaped_folder . '%/%');
         }
 
         return $query
-            ->orderBy(new Expression($path))
-            ->pluck(new Expression($path . ' AS value'));
+            ->orderBy(DB::ascending($path_expression))
+            ->pluck($path_expression, in: Collection::class);
     }
 
     /**
      * Generate a list of all folders used by a tree.
      *
-     *
-     * @return Collection<int,string>
+     * @return Collection<string>
      * @throws FilesystemException
      */
     public function mediaFolders(Tree $tree): Collection
@@ -341,24 +345,24 @@ class MediaFileService
     /**
      * Generate a list of all folders in either the database or the filesystem.
      *
-     *
-     * @return Collection<array-key,string>
+     * @return Collection<string>
      * @throws FilesystemException
      */
     public function allMediaFolders(FilesystemOperator $data_filesystem): Collection
     {
-        /** Issue #5114 - columns containing '||' get a trailing space added by MySQL.  The alias is a workaround */
-        $db_folders = DB::table('media_file')
-            ->join('gedcom', 'gedcom_id', '=', 'm_file')
-            ->where('multimedia_file_refn', 'NOT LIKE', 'http://%')
-            ->where('multimedia_file_refn', 'NOT LIKE', 'https://%')
-            ->pluck(new Expression('media_folder || multimedia_file_refn AS value'))
+        $db_folders = DB::query()
+            ->from('media_file')
+            ->join('gedcom', ['gedcom_id' => 'm_file'])
+            ->whereNotLike('multimedia_file_refn', 'http://%')
+            ->whereNotLike('multimedia_file_refn', 'https://%')
+            ->pluck(DB::concat(DB::column('media_folder'), DB::column('multimedia_file_refn')), in: Collection::class)
             ->map(static fn (string $path): string => dirname($path) . '/');
 
-        $media_roots = DB::table('gedcom')
-            ->where('gedcom.gedcom_id', '>', '0')
-            ->pluck('media_folder')
-            ->uniqueStrict();
+        $media_roots = DB::query()
+            ->from('gedcom')
+            ->whereGreaterThan('gedcom.gedcom_id', 0)
+            ->pluck('media_folder', in: Collection::class)
+            ->unique();
 
         $disk_folders = new Collection($media_roots);
 
@@ -374,7 +378,7 @@ class MediaFileService
         }
 
         return $disk_folders->concat($db_folders)
-            ->uniqueStrict()
+            ->unique()
             ->sort(I18N::compare(...))
             ->mapWithKeys(static fn (string $folder): array => [$folder => $folder]);
     }

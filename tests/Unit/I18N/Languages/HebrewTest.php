@@ -93,6 +93,31 @@ class HebrewTest extends AbstractLanguageTestCase
         self::assertSame('‎-123,456.0789%', self::language()->percentage(-1234.560789));
     }
 
+    public function testNumberToHebrewNumerals(): void
+    {
+        $examples = [
+            [0, true, ''],
+            [1, true, 'א׳'],
+            [15, true, 'ט״ו'],
+            [16, true, 'ט״ז'],
+            [19, true, 'י״ט'],
+            [20, true, 'כ׳'],
+            [21, true, 'כ״א'],
+            [420, true, 'ת״ך'],
+            [450, true, 'ת״ן'],
+            [480, true, 'ת״ף'],
+            [490, true, 'ת״ץ'],
+            [5000, false, 'ה׳ אלפים'],
+            [5782, true, 'ה׳תשפ״ב'],
+            [5782, false, 'תשפ״ב'],
+            [10000, true, 'י׳ אלפים'],
+        ];
+
+        foreach ($examples as [$number, $show_thousands, $expected]) {
+            self::assertSame($expected, Hebrew::numberToHebrewNumerals($number, $show_thousands));
+        }
+    }
+
     protected static function expectedDateOrder(): string
     {
         return 'DMY';
@@ -643,7 +668,7 @@ class HebrewTest extends AbstractLanguageTestCase
 
         // Core family: husband + wife + children
         $husband = self::male('h', "1 FAMS @fm@\n1 FAMC @fp@\n1 BIRT\n2 DATE 1 JAN 1970");
-        $wife = self::female('w', "1 FAMS @fm@\n1 FAMC @fw@");
+        $wife = self::female('w', "1 FAMS @fm@\n1 FAMC @fw@\n1 FAMS @fd@");
         $son = self::male('s', "1 FAMC @fm@\n1 FAMS @fson@\n1 BIRT\n2 DATE 1 JAN 2000");
         $daughter = self::female('d', "1 FAMC @fm@\n1 FAMS @fdau@\n1 BIRT\n2 DATE 1 JAN 1998");
         $child = self::unknown('c', "1 FAMC @fm@");

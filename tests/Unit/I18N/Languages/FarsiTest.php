@@ -56,7 +56,7 @@ class FarsiTest extends AbstractLanguageTestCase
 
     public function testAlphabet(): void
     {
-        self::assertSame(['ا', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص', 'ض', 'ط', 'ظ', 'ع', 'غ', 'ف', 'ق', 'ك', 'ل', 'م', 'ن', 'ه', 'و', 'ي', 'ء', 'ة', 'ى', 'و'], self::language()->alphabet());
+        self::assertSame(['ا', 'ب', 'پ', 'ت', 'ث', 'ج', 'چ', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز', 'ژ', 'س', 'ش', 'ص', 'ض', 'ط', 'ظ', 'ع', 'غ', 'ف', 'ق', 'ک', 'گ', 'ل', 'م', 'ن', 'و', 'ه', 'ی'], self::language()->alphabet());
     }
     public function testLanguageTag(): void
     {
@@ -644,8 +644,8 @@ class FarsiTest extends AbstractLanguageTestCase
         // Core family
         $husband = self::male('h', "1 FAMS @fm@\n1 FAMC @fp@");
         $wife = self::female('w', "1 FAMS @fm@\n1 FAMS @fd@\n1 FAMC @fw@");
-        $son = self::male('s', "1 FAMC @fm@\n1 BIRT\n2 DATE 2000");
-        $daughter = self::female('d', "1 FAMC @fm@\n1 BIRT\n2 DATE 2001");
+        $son = self::male('s', "1 FAMC @fm@\n1 FAMS @fson@\n1 BIRT\n2 DATE 2000");
+        $daughter = self::female('d', "1 FAMC @fm@\n1 FAMS @fdau@\n1 BIRT\n2 DATE 2001");
         $child = self::unknown('c', "1 FAMC @fm@\n1 BIRT\n2 DATE 2002");
         $exHusband = self::male('ex', "1 FAMS @fd@");
         $adoptedSon = self::male('as', "1 FAMC @fd@\n2 PEDI adopted");

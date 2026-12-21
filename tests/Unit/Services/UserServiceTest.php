@@ -21,14 +21,18 @@ namespace Fisharebest\Webtrees\Tests\Unit\Services;
 
 use Fisharebest\Webtrees\Contracts\CacheFactoryInterface;
 use Fisharebest\Webtrees\Contracts\UserInterface;
+use Fisharebest\Webtrees\DB;
 use Fisharebest\Webtrees\Enums\Role;
 use Fisharebest\Webtrees\Services\UserService;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Cache\Adapter\NullAdapter;
 use Fisharebest\Webtrees\Auth;
 use Fisharebest\Webtrees\Cache;
 use Fisharebest\Webtrees\Registry;
 use Fisharebest\Webtrees\Tests\TestCase;
+
+use function time;
 
 #[CoversClass(UserService::class)]
 class UserServiceTest extends TestCase
@@ -41,6 +45,63 @@ class UserServiceTest extends TestCase
         $cache_factory = self::createStub(CacheFactoryInterface::class);
         $cache_factory->method('array')->willReturn(new Cache(new NullAdapter()));
         Registry::cache($cache_factory);
+    }
+
+    /**
+     * @return array<string,array{string|null,list<string>}>
+     */
+    public static function changePasswordSessionsProvider(): array
+    {
+        return [
+            'preserve current session' => ['first', ['first', 'other']],
+            'revoke all sessions'      => [null, ['other']],
+            'another user session'     => ['other', ['other']],
+            'unknown session'          => ['unknown', ['other']],
+            'no active session'        => ['', ['other']],
+        ];
+    }
+
+    /**
+     * @param list<string> $expected_session_ids
+     */
+    #[DataProvider('changePasswordSessionsProvider')]
+    public function testChangePassword(string|null $preserved_session_id, array $expected_session_ids): void
+    {
+        $user_service = new UserService(new \Fisharebest\Webtrees\Clock\SystemClock());
+        $user         = $user_service->create('user', 'User', 'user@example.com', 'secret');
+        $other_user   = $user_service->create('other', 'Other', 'other@example.com', 'other-secret');
+
+        foreach (['first' => $user, 'second' => $user, 'other' => $other_user] as $session_id => $session_user) {
+            DB::query(table: 'session')->insert(values: [
+                'session_id'   => $session_id,
+                'session_time' => DB::now(),
+                'user_id'      => $session_user->id(),
+                'ip_address'   => '127.0.0.1',
+                'session_data' => '',
+            ]);
+        }
+
+        $user_service->changePassword($user, 'new-secret', $preserved_session_id);
+
+        self::assertTrue($user->checkPassword('new-secret'));
+        self::assertFalse($user->checkPassword('secret'));
+        self::assertTrue($other_user->checkPassword('other-secret'));
+        self::assertSame($expected_session_ids, DB::query()
+            ->from('session')
+            ->orderBy(DB::ascending('session_id'))
+            ->pluck('session_id'));
+    }
+
+    public function testChangePasswordWithoutSessions(): void
+    {
+        $user_service = new UserService(new \Fisharebest\Webtrees\Clock\SystemClock());
+        $user         = $user_service->create('user', 'User', 'user@example.com', 'secret');
+
+        $user_service->changePassword($user, 'new-secret');
+
+        self::assertTrue($user->checkPassword('new-secret'));
+        self::assertFalse($user->checkPassword('secret'));
+        self::assertSame(0, DB::query()->from('session')->count());
     }
 
     public function testCreate(): void
@@ -57,9 +118,21 @@ class UserServiceTest extends TestCase
         $user_service = new UserService(new \Fisharebest\Webtrees\Clock\SystemClock());
         $user         = $user_service->create('user', 'User', 'user@example.com', 'secret');
         $user_id      = $user->id();
+        $other_user   = $user_service->create('other', 'Other', 'other@example.com', 'secret');
+
+        DB::query(table: 'module')->insert(['module_name' => 'test-block']);
+        DB::query(table: 'block')->insert(['block_id' => 101, 'user_id' => $user_id, 'block_order' => 1, 'module_name' => 'test-block']);
+        DB::query(table: 'block')->insert(['block_id' => 102, 'user_id' => $other_user->id(), 'block_order' => 1, 'module_name' => 'test-block']);
+        foreach (['first', 'second'] as $setting_name) {
+            DB::query(table: 'block_setting')->insert(['block_id' => 101, 'setting_name' => $setting_name, 'setting_value' => 'value']);
+        }
+        DB::query(table: 'block_setting')->insert(['block_id' => 102, 'setting_name' => 'first', 'setting_value' => 'value']);
+
         $user_service->delete($user);
 
         self::assertNull($user_service->find($user_id));
+        self::assertSame([102], DB::query()->from('block_setting')->pluck('block_id'));
+        self::assertSame([102], DB::query()->from('block')->pluck('block_id'));
     }
 
     public function testFindNonExistingUser(): void
@@ -125,7 +198,7 @@ class UserServiceTest extends TestCase
         $users = $user_service->findByIndividual($indi);
 
         self::assertCount(1, $users);
-        self::assertSame($user->id(), $users[0]->id());
+        self::assertSame($user->id(), $users->get(0)->id());
     }
 
     public function testFindAllUsers(): void
@@ -137,8 +210,8 @@ class UserServiceTest extends TestCase
         $users = $user_service->all();
 
         self::assertCount(2, $users);
-        self::assertSame($user2->id(), $users[0]->id());
-        self::assertSame($user1->id(), $users[1]->id());
+        self::assertSame($user2->id(), $users->get(0)->id());
+        self::assertSame($user1->id(), $users->get(1)->id());
     }
 
     public function testFindAdministrators(): void
@@ -152,7 +225,7 @@ class UserServiceTest extends TestCase
         $users = $user_service->administrators();
 
         self::assertCount(1, $users);
-        self::assertSame($admin->id(), $users[0]->id());
+        self::assertSame($admin->id(), $users->get(0)->id());
     }
 
     public function testFindManagers(): void
@@ -172,7 +245,7 @@ class UserServiceTest extends TestCase
         $users = $user_service->managers();
 
         self::assertCount(1, $users);
-        self::assertSame($user1->id(), $users[0]->id());
+        self::assertSame($user1->id(), $users->get(0)->id());
     }
 
     public function testFindModerators(): void
@@ -192,7 +265,7 @@ class UserServiceTest extends TestCase
         $users = $user_service->moderators();
 
         self::assertCount(1, $users);
-        self::assertSame($user2->id(), $users[0]->id());
+        self::assertSame($user2->id(), $users->get(0)->id());
     }
 
     public function testFindUnapprovedAndUnverified(): void
@@ -215,13 +288,61 @@ class UserServiceTest extends TestCase
         $users = $user_service->unapproved();
 
         self::assertCount(2, $users);
-        self::assertSame('user1', $users[0]->userName());
-        self::assertSame('user3', $users[1]->userName());
+        self::assertSame('user1', $users->get(0)->userName());
+        self::assertSame('user3', $users->get(1)->userName());
 
         $users = $user_service->unverified();
 
         self::assertCount(2, $users);
-        self::assertSame('user1', $users[0]->userName());
-        self::assertSame('user2', $users[1]->userName());
+        self::assertSame('user1', $users->get(0)->userName());
+        self::assertSame('user2', $users->get(1)->userName());
+    }
+
+    public function testFindByTokenChecksExpirationAndTokenType(): void
+    {
+        $user_service = new UserService(new \Fisharebest\Webtrees\Clock\SystemClock());
+        $valid = $user_service->create('valid', 'Valid', 'valid@example.com', 'secret');
+        $expired = $user_service->create('expired', 'Expired', 'expired@example.com', 'secret');
+
+        $valid->setPreference('password-token', 'shared-token');
+        $valid->setPreference('password-token-expire', (string) (time() + 3600));
+        $expired->setPreference('password-token', 'shared-token');
+        $expired->setPreference('password-token-expire', (string) (time() - 3600));
+
+        self::assertSame($valid->id(), $user_service->findByToken('shared-token')?->id());
+        self::assertNull($user_service->findByToken('unknown-token'));
+        self::assertNull($user_service->findByToken('password-token-expire'));
+    }
+
+    public function testAllLoggedInReturnsDistinctUsers(): void
+    {
+        $user_service = new UserService(new \Fisharebest\Webtrees\Clock\SystemClock());
+        $active = $user_service->create('active', 'Active', 'active@example.com', 'secret');
+        $user_service->create('inactive', 'Inactive', 'inactive@example.com', 'secret');
+
+        foreach (['first', 'second'] as $session_id) {
+            DB::query(table: 'session')->insert(values: [
+                'session_id'   => $session_id,
+                'session_time' => DB::now(),
+                'user_id'      => $active->id(),
+                'ip_address'   => '127.0.0.1',
+                'session_data' => '',
+            ]);
+        }
+
+        $users = $user_service->allLoggedIn();
+
+        self::assertCount(1, $users);
+        self::assertSame($active->id(), $users->first()?->id());
+    }
+
+    public function testUnapprovedAndUnverifiedIncludeUsersWithoutMatchingSettings(): void
+    {
+        $user_service = new UserService(new \Fisharebest\Webtrees\Clock\SystemClock());
+        $user = $user_service->create('unset', 'Unset', 'unset@example.com', 'secret');
+        $user->setPreference('unrelated', '1');
+
+        self::assertSame($user->id(), $user_service->unapproved()->first()?->id());
+        self::assertSame($user->id(), $user_service->unverified()->first()?->id());
     }
 }

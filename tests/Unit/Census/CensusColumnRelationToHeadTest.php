@@ -21,7 +21,7 @@ namespace Fisharebest\Webtrees\Tests\Unit\Census;
 
 use Fisharebest\Webtrees\Individual;
 use Fisharebest\Webtrees\Tests\TestCase;
-use Illuminate\Support\Collection;
+use Fisharebest\Collection\Collection;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Fisharebest\Webtrees\Census\AbstractCensusColumn;
 use Fisharebest\Webtrees\Census\CensusColumnRelationToHead;
@@ -33,6 +33,8 @@ class CensusColumnRelationToHeadTest extends TestCase
 {
     public function testNull(): void
     {
+        self::createDatabase();
+
         $individual1 = self::createStub(Individual::class);
         $individual2 = self::createStub(Individual::class);
 
