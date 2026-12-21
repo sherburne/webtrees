@@ -1,3 +1,5 @@
+.DS_Store
+
 .phpunit.cache/
 
 /build
@@ -18,3 +20,4 @@
 /robots.txt
 
 /vendor/
+
